@@ -1,36 +1,78 @@
-# This is a basic workflow to help you get started with Actions
+name: Deploy Blazor WebAssembly
 
-name: CI
-
-# Controls when the workflow will run
 on:
-  # Triggers the workflow on push or pull request events but only for the "master" branch
   push:
-    branches: [ "master" ]
-  pull_request:
-    branches: [ "master" ]
-
-  # Allows you to run this workflow manually from the Actions tab
+    branches:
+      - master
   workflow_dispatch:
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
 jobs:
-  # This workflow contains a single job called "build"
   build:
-    # The type of runner that the job will run on
     runs-on: ubuntu-latest
 
-    # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
 
-      # Runs a single command using the runners shell
-      - name: Run a one-line script
-        run: echo Hello, world!
+      - name: Instalar .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
 
-      # Runs a set of commands using the runners shell
-      - name: Run a multi-line script
+      - name: Publicar Blazor
+        run: dotnet publish test/test.csproj -c Release -o publish
+
+      - name: Configurar ruta GitHub Pages
         run: |
-          echo Add other actions to build,
-          echo test, and deploy your project.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          archivo = Path("publish/wwwroot/index.html")
+          contenido = archivo.read_text(encoding="utf-8")
+
+          contenido, cambios = re.subn(
+              r'<base\s+href="[^"]*"\s*/?>',
+              '<base href="/test/" />',
+              contenido,
+              count=1
+          )
+
+          if cambios != 1:
+              raise RuntimeError("No se encontro la etiqueta base href")
+
+          archivo.write_text(contenido, encoding="utf-8")
+          PY
+
+      - name: Preparar GitHub Pages
+        run: touch publish/wwwroot/.nojekyll
+
+      - name: Configurar Pages
+        uses: actions/configure-pages@v5
+
+      - name: Subir archivos
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: publish/wwwroot
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Publicar en GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
